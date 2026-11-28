@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import DashboardHeader from '@/components/dashboard/DashboardHeader';
 import { 
   Wrench, 
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { SERVICE_STAGES } from '@/lib/constants';
 import { ServiceStatus } from '@/types';
+import { orderService, inventoryService, warrantyService } from '@/services';
 
 interface LabOrder {
   id: string;
@@ -83,11 +84,55 @@ export default function TechnicianTerminalPage() {
   const [activeOrderId, setActiveOrderId] = useState<string>('FXG-TASIK-2026-0849');
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  // Sync with live database orders
+  useEffect(() => {
+    async function loadLabOrders() {
+      try {
+        const liveOrders = await orderService.getOrders();
+        if (liveOrders && liveOrders.length > 0) {
+          const mapped: LabOrder[] = liveOrders.map((o) => {
+            const stageIndex = SERVICE_STAGES.findIndex((s) => s.key === o.status);
+            return {
+              id: o.id,
+              customerName: o.customerName,
+              customerPhone: o.customerPhone,
+              deviceModel: o.deviceModel,
+              issue: o.issueDescription || o.selectedService,
+              status: o.status,
+              stageId: stageIndex !== -1 ? stageIndex + 1 : 1,
+              selectedPartSku: o.partsUsed?.[0]?.sku || 'BAT-IP13P-ORIG',
+              techNotes: o.inspectionNotes || 'Dalam antrean meja lab.',
+              photosBefore: o.photosBefore || [],
+              photosAfter: o.photosAfter || [],
+              warrantyGenerated: o.warrantyCode,
+            };
+          });
+          setOrders(mapped);
+          if (!selectedOrderIdValid(mapped, activeOrderId)) {
+            setActiveOrderId(mapped[0].id);
+          }
+        }
+      } catch (err) {
+        console.warn('Error fetching technician live orders:', err);
+      }
+    }
+    loadLabOrders();
+  }, []);
+
+  const selectedOrderIdValid = (list: LabOrder[], id: string) => list.some((i) => i.id === id);
   const activeOrder = orders.find((o) => o.id === activeOrderId) || orders[0];
 
-  const handleStageChange = (newStageId: number) => {
+  const handleStageChange = async (newStageId: number) => {
     const stageObj = SERVICE_STAGES.find((s) => s.id === newStageId);
     if (!stageObj) return;
+
+    // Save to real database
+    await orderService.updateStatus(
+      activeOrderId,
+      stageObj.key,
+      { userId: 'TECH-TASIK-02', name: 'Ahmad Fauzi (Teknisi)', role: 'technician' },
+      activeOrder.techNotes
+    );
 
     setOrders((prev) =>
       prev.map((ord) => {
@@ -109,9 +154,60 @@ export default function TechnicianTerminalPage() {
     );
   };
 
-  const handleCompleteRepairAndWarranty = () => {
-    const randomCode = Math.floor(1000 + Math.random() * 9000);
-    const newWarranty = `WRN-TASIK-2611-${randomCode}`;
+  const handleSaveProgress = async () => {
+    // Save inspection & notes to database
+    await orderService.updateStatus(
+      activeOrderId,
+      activeOrder.status,
+      { userId: 'TECH-TASIK-02', name: 'Ahmad Fauzi (Teknisi)', role: 'technician' },
+      activeOrder.techNotes
+    );
+    setSaveSuccess(true);
+    setTimeout(() => setSaveSuccess(false), 3000);
+  };
+
+  const handleCompleteRepairAndWarranty = async () => {
+    // 1. Deduct sparepart from inventory automatically!
+    if (activeOrder.selectedPartSku) {
+      try {
+        await inventoryService.deductStockForOrder({
+          orderId: activeOrderId,
+          parts: [
+            {
+              partId: activeOrder.selectedPartSku,
+              sku: activeOrder.selectedPartSku,
+              name: activeOrder.selectedPartSku,
+              quantity: 1,
+              unitPrice: 0,
+            },
+          ],
+          performedBy: {
+            userId: 'TECH-TASIK-02',
+            name: 'Ahmad Fauzi (Teknisi Lab)',
+            role: 'technician',
+          },
+        });
+      } catch (err) {
+        console.warn('Auto stock deduct warning:', err);
+      }
+    }
+
+    // 2. Issue official digital warranty to database
+    const targetOrder = await orderService.getOrderById(activeOrderId);
+    let newWarrantyCode = `WRN-TASIK-2611-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    if (targetOrder) {
+      const issued = await warrantyService.issueWarranty(targetOrder);
+      newWarrantyCode = issued.warrantyCode;
+    }
+
+    // 3. Mark order COMPLETED in database
+    await orderService.updateStatus(
+      activeOrderId,
+      'COMPLETED',
+      { userId: 'TECH-TASIK-02', name: 'Ahmad Fauzi (Teknisi)', role: 'technician' },
+      `[QC PASSED 100%]: 18 titik sensor, audio, kamera & TrueTone teruji lulus. Garansi Digital #${newWarrantyCode} resmi aktif.`
+    );
 
     setOrders((prev) =>
       prev.map((ord) => {
@@ -120,10 +216,10 @@ export default function TechnicianTerminalPage() {
             ...ord,
             stageId: 8, // COMPLETED
             status: 'COMPLETED',
-            warrantyGenerated: newWarranty,
+            warrantyGenerated: newWarrantyCode,
             techNotes:
               ord.techNotes +
-              `\n[QC PASSED 100%]: Seluruh 18 titik sensor, audio, kamera & TrueTone teruji lulus. Garansi Digital #${newWarranty} resmi aktif s/d 18 bulan ke depan.`,
+              `\n[QC PASSED 100%]: Seluruh 18 titik sensor, audio, kamera & TrueTone teruji lulus. Garansi Digital #${newWarrantyCode} resmi aktif s/d 18 bulan ke depan.`,
           };
         }
         return ord;
@@ -397,10 +493,7 @@ export default function TechnicianTerminalPage() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setSaveSuccess(true);
-                    setTimeout(() => setSaveSuccess(false), 2000);
-                  }}
+                  onClick={handleSaveProgress}
                   className="btn-pill-secondary text-xs py-3 px-5 justify-center"
                 >
                   <Save className="w-4 h-4 text-[#0066FF]" />

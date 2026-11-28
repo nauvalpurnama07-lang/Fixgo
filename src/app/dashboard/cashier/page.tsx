@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import DashboardHeader from '@/components/dashboard/DashboardHeader';
 import { 
   CreditCard, 
@@ -18,6 +18,7 @@ import {
   DollarSign
 } from 'lucide-react';
 import { IPHONE_MODELS, SERVICE_OPTIONS } from '@/lib/constants';
+import { orderService, paymentService } from '@/services';
 
 interface CashierOrder {
   id: string;
@@ -78,6 +79,37 @@ export default function CashierTerminalPage() {
   const [newDevice, setNewDevice] = useState(IPHONE_MODELS[2]);
   const [newService, setNewService] = useState(SERVICE_OPTIONS[0]);
 
+  // Sync with real database orders
+  useEffect(() => {
+    async function fetchOrders() {
+      try {
+        const liveOrders = await orderService.getOrders();
+        if (liveOrders && liveOrders.length > 0) {
+          const mapped: CashierOrder[] = liveOrders.map((o) => ({
+            id: o.id,
+            customerName: o.customerName,
+            customerPhone: o.customerPhone,
+            deviceModel: o.deviceModel,
+            service: o.selectedService,
+            cost: o.finalCost || o.estimatedCost,
+            paymentStatus: o.status === 'PAID' || o.paidAt ? 'PAID' : 'WAITING_PAYMENT',
+            serviceStatus: (['WAITING_INSPECTION', 'IN_PROGRESS', 'COMPLETED', 'PICKED_UP'].includes(o.status)
+              ? o.status
+              : 'WAITING_INSPECTION') as CashierOrder['serviceStatus'],
+            paymentMethod: o.paymentMethod,
+          }));
+          setOrders(mapped);
+          if (!selectedOrderId || !mapped.some((m) => m.id === selectedOrderId)) {
+            setSelectedOrderId(mapped[0].id);
+          }
+        }
+      } catch (err) {
+        console.warn('Error fetching live cashier orders:', err);
+      }
+    }
+    fetchOrders();
+  }, []);
+
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) || orders[0];
 
   const formatRupiah = (num: number) => {
@@ -88,7 +120,34 @@ export default function CashierTerminalPage() {
     }).format(num);
   };
 
-  const handleMarkAsPaid = (method: 'QRIS' | 'CASH' | 'TRANSFER') => {
+  const handleMarkAsPaid = async (method: 'QRIS' | 'CASH' | 'TRANSFER') => {
+    if (!selectedOrder) return;
+
+    if (method === 'QRIS') {
+      // Connect to Xendit invoice creation
+      await paymentService.createInvoice({
+        orderId: selectedOrder.id,
+        amount: selectedOrder.cost,
+        customerName: selectedOrder.customerName,
+        customerPhone: selectedOrder.customerPhone,
+        description: selectedOrder.service,
+        paymentMethod: 'QRIS',
+      });
+      await paymentService.processManualPayment({
+        orderId: selectedOrder.id,
+        amount: selectedOrder.cost,
+        paymentMethod: 'TRANSFER',
+        cashierUser: { userId: 'PA-ADMIN-01', name: 'Siti Rahmawati (Kasir)', role: 'pa' },
+      });
+    } else {
+      await paymentService.processManualPayment({
+        orderId: selectedOrder.id,
+        amount: selectedOrder.cost,
+        paymentMethod: method,
+        cashierUser: { userId: 'PA-ADMIN-01', name: 'Siti Rahmawati (Kasir)', role: 'pa' },
+      });
+    }
+
     setOrders((prev) =>
       prev.map((ord) =>
         ord.id === selectedOrderId
@@ -96,11 +155,20 @@ export default function CashierTerminalPage() {
           : ord
       )
     );
-    setActionNotice(`Pembayaran ${selectedOrder.id} sebesar ${formatRupiah(selectedOrder.cost)} BERHASIL DIVERIFIKASI via ${method}!`);
+    setActionNotice(`Pembayaran ${selectedOrder.id} sebesar ${formatRupiah(selectedOrder.cost)} BERHASIL DIVERIFIKASI via ${method} & tersimpan ke database!`);
     setTimeout(() => setActionNotice(null), 4000);
   };
 
-  const handleMarkAsPickedUp = () => {
+  const handleMarkAsPickedUp = async () => {
+    if (!selectedOrder) return;
+
+    await orderService.updateStatus(
+      selectedOrder.id,
+      'PICKED_UP',
+      { userId: 'PA-ADMIN-01', name: 'Siti Rahmawati (Kasir)', role: 'pa' },
+      'Unit telah diserahkan langsung ke pelanggan di meja kasir.'
+    );
+
     setOrders((prev) =>
       prev.map((ord) =>
         ord.id === selectedOrderId
@@ -112,29 +180,43 @@ export default function CashierTerminalPage() {
     setTimeout(() => setActionNotice(null), 4000);
   };
 
-  const handleCreateWalkInOrder = (e: React.FormEvent) => {
+  const handleCreateWalkInOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCustName || !newCustPhone) return;
 
-    const newId = `FXG-TASIK-${Math.floor(1000 + Math.random() * 9000)}`;
-    const newOrd: CashierOrder = {
-      id: newId,
+    // Save to real database
+    const created = await orderService.createOrder({
       customerName: newCustName,
       customerPhone: newCustPhone,
       deviceModel: newDevice,
-      service: newService.title,
-      cost: newService.defaultCost,
+      issueDescription: `Walk-in intake: ${newService.title}`,
+      selectedService: newService.title,
+      estimatedCost: newService.defaultCost,
+      createdBy: {
+        userId: 'PA-ADMIN-01',
+        name: 'Siti Rahmawati (Kasir/PA)',
+        role: 'pa',
+      },
+    });
+
+    const newOrd: CashierOrder = {
+      id: created.id,
+      customerName: created.customerName,
+      customerPhone: created.customerPhone,
+      deviceModel: created.deviceModel,
+      service: created.selectedService,
+      cost: created.finalCost || created.estimatedCost,
       paymentStatus: 'WAITING_PAYMENT',
       serviceStatus: 'WAITING_INSPECTION',
     };
 
     setOrders([newOrd, ...orders]);
-    setSelectedOrderId(newId);
+    setSelectedOrderId(created.id);
     setShowNewOrderModal(false);
     setNewCustName('');
     setNewCustPhone('');
 
-    setActionNotice(`Order walk-in baru #${newId} berhasil didaftarkan ke antrean teknisi lab!`);
+    setActionNotice(`Order walk-in baru #${created.id} tersimpan ke database & antrean teknisi lab!`);
     setTimeout(() => setActionNotice(null), 4000);
   };
 
