@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { ShieldCheck, CheckCircle2, QrCode, Search, Smartphone, Calendar, AlertCircle, Copy, Check, Download } from 'lucide-react';
+import { warrantyService } from '@/services';
 
 interface WarrantyRecord {
   warrantyCode: string;
@@ -49,7 +50,7 @@ export default function WarrantyPass() {
   const [copiedCode, setCopiedCode] = useState(false);
   const [searchError, setSearchError] = useState(false);
 
-  const handleVerify = (e: React.FormEvent) => {
+  const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     const query = searchQuery.trim().toUpperCase();
 
@@ -59,25 +60,21 @@ export default function WarrantyPass() {
       return;
     }
 
-    // Check if query matches known warranty code or order ID
-    if (SAMPLE_WARRANTIES[query]) {
-      setActiveWarranty(SAMPLE_WARRANTIES[query]);
-      setSearchError(false);
-    } else if (query.includes('TASIK') || query.includes('FXG') || query.includes('WRN')) {
-      // Dynamic fallback for newly created orders/warranties
-      const generated: WarrantyRecord = {
-        warrantyCode: query.startsWith('WRN-') ? query : `WRN-TASIK-${Math.floor(1000 + Math.random() * 9000)}`,
-        orderId: query.startsWith('FXG-') ? query : `FXG-TASIK-${Math.floor(1000 + Math.random() * 9000)}`,
-        customerName: 'Pelanggan Terdaftar',
-        deviceModel: 'iPhone Series Terverifikasi',
-        component: 'Komponen Hardware Terpasang Lab',
-        warrantyPeriod: '12 Bulan Garansi Toko',
-        startDate: '14 November 2026',
-        expiryDate: '14 November 2027',
+    // Query modular warranty service
+    const found = await warrantyService.findWarranty(query);
+    if (found) {
+      setActiveWarranty({
+        warrantyCode: found.warrantyCode,
+        orderId: found.orderId,
+        customerName: found.customerName,
+        deviceModel: found.deviceModel,
+        component: found.component,
+        warrantyPeriod: `${found.durationMonths} Bulan Resmi FixGo`,
+        startDate: found.startDate,
+        expiryDate: found.validUntil,
         remainingDays: 365,
-        status: 'ACTIVE',
-      };
-      setActiveWarranty(generated);
+        status: found.status === 'EXPIRED' ? 'EXPIRED' : found.status === 'CLAIMED' ? 'CLAIMED' : 'ACTIVE',
+      });
       setSearchError(false);
     } else {
       setSearchError(true);

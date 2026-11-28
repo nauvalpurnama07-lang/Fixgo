@@ -12,6 +12,24 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:1234567890:web:abcdef123456"
 };
 
+// Helper to check if production / real credentials are provided
+export const isFirebaseConfigured = Boolean(
+  process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
+  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID &&
+  process.env.NEXT_PUBLIC_FIREBASE_API_KEY !== "AIzaSyDummyKeyFixGoDevelopment2026"
+);
+
+// Collection Names Constants to avoid typo bugs
+export const COLLECTIONS = {
+  ORDERS: 'orders',
+  INVENTORY: 'inventory',
+  STOCK_MOVEMENTS: 'stock_movements',
+  STOCK_OPNAMES: 'stock_opnames',
+  WARRANTIES: 'warranties',
+  STAFF_USERS: 'staff_users',
+  AUDIT_LOGS: 'audit_logs',
+} as const;
+
 // Initialize Firebase once
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const db = getFirestore(app);
