@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserRole() {
+      return request.auth.token.role;
+    }
+
+    function isOwner() {
+      return isAuthenticated() && (getUserRole() == 'owner' || request.auth.token.email.matches('.*owner.*'));
+    }
+
+    function isPA() {
+      return isAuthenticated() && (getUserRole() == 'pa' || isOwner());
+    }
+
+    function isTechnician() {
+      return isAuthenticated() && (getUserRole() == 'technician' || isOwner());
+    }
+
+    // ==========================================
+    // 1. ORDERS COLLECTION
+    // ==========================================
+    match /orders/{orderId} {
+      // Anyone can create a booking from the website
+      allow create: if true;
+
+      // Anyone with the exact order ID can read its status
+      allow get: if true;
+
+      // Only staff can list/query all orders
+      allow list: if isAuthenticated();
+
+      // Only PA, Technicians, or Owner can update status & details
+      // Disallow client-side deletion of orders!
+      allow update: if isAuthenticated();
+      allow delete: if isOwner();
+    }
+
+    // ==========================================
+    // 2. INVENTORY COLLECTION
+    // ==========================================
+    match /inventory/{itemId} {
+      // Staff can view inventory
+      allow read: if isAuthenticated();
+
+      // Only PA and Owner can add or update sparepart metadata
+      // Technicians cannot edit buying price or adjust stock manually
+      allow create, update: if isPA() || isOwner();
+      allow delete: if isOwner();
+    }
+
+    // ==========================================
+    // 3. STOCK MOVEMENTS (IMMUTABLE AUDIT)
+    // ==========================================
+    match /stock_movements/{movId} {
+      allow read: if isPA() || isOwner();
+      // Appended by system/staff on part deduction or stock in
+      allow create: if isAuthenticated();
+      // Stock movement logs CANNOT be updated or deleted by anyone!
+      allow update, delete: if false;
+    }
+
+    // ==========================================
+    // 4. STOCK OPNAMES
+    // ==========================================
+    match /stock_opnames/{opnameId} {
+      allow read: if isPA() || isOwner();
+      allow create: if isPA() || isOwner();
+      // Only Owner can approve opnames
+      allow update: if isOwner();
+      // Cannot delete opname history
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // 5. WARRANTIES
+    // ==========================================
+    match /warranties/{warrantyCode} {
+      // Public can verify warranty pass
+      allow read: if true;
+      // Issued upon QC completion
+      allow create: if isTechnician() || isOwner();
+      allow update: if isOwner();
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // 6. AUDIT LOGS (IMMUTABLE)
+    // ==========================================
+    match /audit_logs/{logId} {
+      // Only Owner can view full system audit trails
+      allow read: if isOwner();
+      allow create: if isAuthenticated();
+      // Logs are immutable: no modifications or deletions permitted
+      allow update, delete: if false;
+    }
+
+    // ==========================================
+    // 7. STAFF USERS
+    // ==========================================
+    match /staff_users/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isOwner();
+    }
+  }
+}

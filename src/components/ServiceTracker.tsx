@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Info, Check, Sparkles, User, Wrench, ShieldCheck, Clock } from 'lucide-react';
 import { SERVICE_STAGES } from '@/lib/constants';
+import { orderService } from '@/services';
 
 interface ServiceTrackerProps {
   externalOrder?: {
@@ -35,20 +36,25 @@ export default function ServiceTracker({ externalOrder }: ServiceTrackerProps) {
     }
   }, [externalOrder]);
 
-  const handleSearch = (e: React.FormEvent) => {
+  const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const query = orderQuery.trim().toUpperCase() || 'FXG-2611-0849';
+    const query = orderQuery.trim().toUpperCase() || 'FXG-TASIK-2026-0849';
     setActiveOrder(query);
 
-    if (query.includes('TASIK')) {
-      setCurrentStageId(1);
+    const order = await orderService.getOrderById(query);
+    if (order) {
+      setDeviceInfo(order.deviceModel);
+      setServiceInfo(order.selectedService);
+      const stageIdx = SERVICE_STAGES.findIndex((s) => s.key === order.status);
+      setCurrentStageId(stageIdx !== -1 ? stageIdx + 1 : 1);
       setTechNotes(
-        `Pesanan ${query} tercatat di sistem FixGo Outlet Tasikmalaya. Status saat ini: Menunggu konfirmasi antrean teknisi lab.`
+        order.inspectionNotes ||
+          `Pesanan #${order.id} berada dalam status ${order.status}. Ditangani oleh teknisi lab FixGo Outlet Tasikmalaya.`
       );
     } else {
-      setCurrentStageId(6);
+      setCurrentStageId(1);
       setTechNotes(
-        `Pengecekan teknisi untuk unit ${query}: Komponen presisi terpasang rapi. Segel garansi resmi FixGo siap diaplikasikan setelah melewati 18 titik pengujian QC.`
+        `Nomor pesanan ${query} belum terdaftar di sistem pusat. Silakan periksa kembali kode order pada invoice Anda atau hubungi admin outlet.`
       );
     }
   };

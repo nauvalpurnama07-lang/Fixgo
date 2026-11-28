@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import { Send, AlertCircle, CheckCircle2, Copy, Check, ArrowRight, X, Shield, Sparkles, Lock, Eye, PackageCheck } from 'lucide-react';
 import { IPHONE_MODELS, SERVICE_OPTIONS } from '@/lib/constants';
+import { orderService } from '@/services';
 
 interface BookingEstimatorProps {
   onOrderCreated?: (orderId: string, device: string, service: string) => void;
@@ -62,7 +63,7 @@ export default function BookingEstimator({ onOrderCreated }: BookingEstimatorPro
     return encodeURIComponent(rawMessage);
   };
 
-  const handleSubmitOrder = (e?: React.FormEvent) => {
+  const handleSubmitOrder = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
     if (!customerName.trim()) {
@@ -78,8 +79,18 @@ export default function BookingEstimator({ onOrderCreated }: BookingEstimatorPro
       return;
     }
 
-    const randomCode = Math.floor(1000 + Math.random() * 9000);
-    const newOrderId = `FXG-TASIK-${randomCode}`;
+    // Save order through modular orderService (Firestore / local)
+    const newOrder = await orderService.createOrder({
+      customerName,
+      customerPhone,
+      deviceModel: selectedDevice,
+      issueDescription: customerNotes || selectedService.desc,
+      selectedService: selectedService.title,
+      warrantyTierMonths: Number(selectedWarranty) || 12,
+      estimatedCost: totalCost,
+    });
+
+    const newOrderId = newOrder.id;
     setGeneratedOrder(newOrderId);
 
     // Notify parent tracker if connected
